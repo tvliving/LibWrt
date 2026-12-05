@@ -1,6 +1,8 @@
 # LibWrt（tvliving/LibWrt，NSS 满血源码树）qualcommax/ipq807x 全机型构建
 # - 所有机型（TARGET_ALL_PROFILES）
 # - 默认主题 luci-theme-vantage（kiddin9 feed 包，自带 30_uci-defaults 首启自动设默认）
+# - 包格式：ipk/opkg（USE_APK=n），主题 / iStore / 中文包 / 其他预装一律 ipk
+# - 预装 iStore（kiddin9 feed）+ luci-i18n-base-zh-cn，uci-defaults 首启强制简体中文
 name: 🛠️ LibWrt IPQ807X (NSS) Build
 
 on:
@@ -57,26 +59,33 @@ jobs:
           sudo -E apt-get -qq clean
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: 拉取 luci-theme-vantage（kiddin9 feed，含 30_uci-defaults 首启自动设默认主题）
+      - name: 拉取主题与 iStore（kiddin9 feed，ipk 模式；主题含 30_uci-defaults 首启自动设默认）
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse \
             https://github.com/kiddin9/op-packages.git /tmp/kiddin9
           cd /tmp/kiddin9
-          git sparse-checkout set luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
-          cp -a luci-theme-vantage luci-app-vantage luci-app-vantage-traffic "$GITHUB_WORKSPACE/package/"
+          git sparse-checkout set luci-theme-vantage luci-app-vantage luci-app-vantage-traffic \
+            luci-app-store taskd luci-lib-taskd luci-lib-xterm
+          cp -a luci-theme-vantage luci-app-vantage luci-app-vantage-traffic \
+            luci-app-store taskd luci-lib-taskd luci-lib-xterm "$GITHUB_WORKSPACE/package/"
           test -f "$GITHUB_WORKSPACE/package/luci-theme-vantage/Makefile" \
             || { echo "::error::vantage 主题包拉取失败"; exit 1; }
           test -f "$GITHUB_WORKSPACE/package/luci-app-vantage-traffic/Makefile" \
             || { echo "::error::vantage traffic 依赖包拉取失败（上游主题新增依赖）"; exit 1; }
           test -f "$GITHUB_WORKSPACE/package/luci-theme-vantage/root/etc/uci-defaults/30_luci-theme-vantage" \
             && echo "✔ vantage 主题包就绪（uci-defaults 将自动设为默认主题）"
+          # iStore 的 @(x86_64||aarch64) 约束对 ipq(aarch64) 无影响，去掉以免 defconfig 静默丢弃
+          sed -i 's#@(x86_64||aarch64) ##' "$GITHUB_WORKSPACE/package/luci-app-store/Makefile" 2>/dev/null || true
+          test -f "$GITHUB_WORKSPACE/package/luci-app-store/Makefile" \
+            || { echo "::error::iStore 包拉取失败"; exit 1; }
+          echo "✔ iStore 就绪（USE_APK=n 时自动走 opkg/ipk + root-opkg）"
 
       - name: 更新 feeds
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: 生成 .config（qualcommax/ipq807x 全机型 + vantage 默认主题）
+      - name: 生成 .config（qualcommax/ipq807x 全机型 + vantage 主题 + iStore 中文 + ipk）
         run: |
           cat > .config <<EOF
           CONFIG_TARGET_qualcommax=y
@@ -84,6 +93,9 @@ jobs:
           CONFIG_TARGET_MULTI_PROFILE=y
           CONFIG_TARGET_ALL_PROFILES=y
           CONFIG_PACKAGE_luci-theme-vantage=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          # CONFIG_USE_APK is not set
           EOF
           # ALL_PROFILES 的机型符号要跑两次 defconfig 才展开（首次只生成 metadata.choice），
           # 单次 defconfig 后机型数是 0（run 43150793653/43150785809 的教训）
@@ -99,6 +111,23 @@ jobs:
             || { echo "::error::target 未生效"; exit 1; }
           grep -q "^CONFIG_PACKAGE_luci-theme-vantage=y" .config \
             || { echo "::error::vantage 主题未生效"; exit 1; }
+          grep -q "^CONFIG_PACKAGE_luci-app-store=y" .config \
+            || { echo "::error::iStore 未生效"; exit 1; }
+          grep -q "^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y" .config \
+            || { echo "::error::简体中文语言包未生效"; exit 1; }
+          grep -q "^CONFIG_USE_APK=y" .config \
+            && { echo "::error::USE_APK 未关闭，产物将是 apk 而非 ipk"; exit 1; } || true
+          # 强制简体中文：uci-defaults 首启写入，不依赖浏览器 Accept-Language
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zzz-zh-cn <<'UCIDEFAULT'
+          #!/bin/sh
+          uci -q set luci.main.lang='zh-cn'
+          uci -q set luci.languages.zh_cn='简体中文 (Simplified Chinese)'
+          uci -q commit luci
+          exit 0
+          UCIDEFAULT
+          chmod +x files/etc/uci-defaults/zzz-zh-cn
+          echo "✔ 已写入强制中文 uci-defaults，USE_APK=n（全部预装包 ipk）"
           [ "$N" -ge 10 ] || { echo "::error::机型数量不足，实际 $N"; exit 1; }
 
       - name: 预下载软件包
@@ -151,6 +180,8 @@ jobs:
             echo ""
             echo "- 机型: $N 台（全部 squashfs/initramfs 产物）"
             echo "- LuCI 默认主题: luci-theme-vantage（首启自动生效）"
+            echo "- 软件中心: iStore（ipk 版）+ 简体中文，首启强制 zh-cn"
+            echo "- 包格式: ipk/opkg（USE_APK=n），全部预装包均为 ipk"
             echo "- NSS: kmod-qca-nss-drv/ecm 等 25+ 模块默认内置"
             echo ""
             echo "| 文件 |"
@@ -210,6 +241,8 @@ jobs:
           LibWrt（tvliving/LibWrt 25.12-nss 分支）· qualcommax/${SUBTARGET} 全机型 · NSS 满血
 
           - LuCI 默认主题: luci-theme-vantage（首启 uci-defaults 自动生效）
+          - 软件中心: iStore（ipk 版）+ luci-i18n-base-zh-cn，首启强制简体中文
+          - 包格式: ipk / opkg（USE_APK=n），主题/软件中心/语言包及其他预装均为 ipk
           - NSS 加速: kmod-qca-nss-drv / kmod-qca-nss-ecm / pppoe·vxlan·map-t 等模块默认内置
           - 默认登录: 192.168.1.1（密码 none，请刷机后立即修改）
           - 触发方式: ${{ github.event_name }} · 提交: ${{ github.sha }}
