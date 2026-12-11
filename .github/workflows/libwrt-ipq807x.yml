@@ -93,7 +93,21 @@ jobs:
           CONFIG_TARGET_MULTI_PROFILE=y
           CONFIG_TARGET_ALL_PROFILES=y
           CONFIG_PACKAGE_luci-theme-vantage=y
+          # iStore 的 DEPENDS 在 kconfig 里是 "depends on"，不是自动 select；
+          # 缺任一依赖 defconfig 会把 luci-app-store 静默压成 n（12-08/12-11 连续失败）
           CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_luci-lib-taskd=y
+          CONFIG_PACKAGE_luci-lib-xterm=y
+          CONFIG_PACKAGE_luci-lua-runtime=y
+          CONFIG_PACKAGE_taskd=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_tar=y
+          CONFIG_PACKAGE_libuci-lua=y
+          CONFIG_PACKAGE_mount-utils=y
+          CONFIG_PACKAGE_procd=y
+          CONFIG_PACKAGE_script-utils=y
+          CONFIG_PACKAGE_coreutils=y
+          CONFIG_PACKAGE_coreutils-stty=y
           CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
           # CONFIG_USE_APK is not set
           EOF
@@ -107,6 +121,25 @@ jobs:
             echo "第 $i 次 defconfig 后机型数: $N"
             [ "$N" -ge 10 ] && break
           done
+          # 末次 defconfig 之后强制写回（之后再无 defconfig，写回即生效）：
+          # 只写符号存在于包索引的项，避免把不存在的符号塞进 .config
+          force_on() {
+            local k="CONFIG_PACKAGE_$1"
+            grep -qE "^${k}=y$" .config && return 0
+            sed -i "s|^# ${k} is not set$|${k}=y|" .config
+            grep -qE "^${k}=y$" .config && return 0
+            if grep -qE "^[[:space:]]*config ${k}$" tmp/.config-package.in; then
+              echo "${k}=y" >> .config
+            else
+              echo "::warning::包索引里没有 ${k}，跳过（上游可能改名或未启用）"
+            fi
+          }
+          for p in luci-app-store luci-lib-taskd luci-lib-xterm luci-lua-runtime taskd \
+                   curl tar libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
+                   luci-theme-vantage luci-i18n-base-zh-cn; do
+            force_on "$p"
+          done
+          echo ">>> 已按依赖链强制写回 iStore / vantage / 中文包"
           grep -q "^CONFIG_TARGET_qualcommax_${SUBTARGET}=y" .config \
             || { echo "::error::target 未生效"; exit 1; }
           grep -q "^CONFIG_PACKAGE_luci-theme-vantage=y" .config \
