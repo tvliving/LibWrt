@@ -102,6 +102,7 @@ jobs:
           CONFIG_PACKAGE_taskd=y
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_tar=y
+          CONFIG_PACKAGE_libacl=y
           CONFIG_PACKAGE_libuci-lua=y
           CONFIG_PACKAGE_mount-utils=y
           CONFIG_PACKAGE_procd=y
@@ -128,14 +129,14 @@ jobs:
             grep -qE "^${k}=y$" .config && return 0
             sed -i "s|^# ${k} is not set$|${k}=y|" .config
             grep -qE "^${k}=y$" .config && return 0
-            if grep -qE "^[[:space:]]*config ${k}$" tmp/.config-package.in; then
+            if grep -qE "^[[:space:]]*config PACKAGE_${1}$" tmp/.config-package.in; then
               echo "${k}=y" >> .config
             else
-              echo "::warning::包索引里没有 ${k}，跳过（上游可能改名或未启用）"
+              echo "::warning::包索引里没有 PACKAGE_${1}，跳过（上游可能改名或未启用）"
             fi
           }
           for p in luci-app-store luci-lib-taskd luci-lib-xterm luci-lua-runtime taskd \
-                   curl tar libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
+                   curl tar libacl libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
                    luci-theme-vantage luci-i18n-base-zh-cn; do
             force_on "$p"
           done
