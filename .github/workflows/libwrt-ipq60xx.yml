@@ -103,6 +103,14 @@ jobs:
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_tar=y
           CONFIG_PACKAGE_libacl=y
+          CONFIG_PACKAGE_libattr=y
+          CONFIG_PACKAGE_liblzma=y
+          # tar 的 bzip2/xz/zstd 无缝压缩默认 y，会把 bzip2/xz/libzstd 变成
+          # 运行时依赖；这些包未进 ipk 仓库时 opkg 报 "cannot find dependency tar"。
+          # iStore 解压 ipk 只需 gzip，显式关掉三项可选压缩彻底绕过。
+          # CONFIG_PACKAGE_TAR_BZIP2 is not set
+          # CONFIG_PACKAGE_TAR_XZ is not set
+          # CONFIG_PACKAGE_TAR_ZSTD is not set
           CONFIG_PACKAGE_libuci-lua=y
           CONFIG_PACKAGE_mount-utils=y
           CONFIG_PACKAGE_procd=y
@@ -123,20 +131,19 @@ jobs:
             [ "$N" -ge 10 ] && break
           done
           # 末次 defconfig 之后强制写回（之后再无 defconfig，写回即生效）：
-          # 只写符号存在于包索引的项，避免把不存在的符号塞进 .config
+          # 无条件写回（最后一次 defconfig 之后，之后不再 defconfig）：
+          # 不能用包索引检查拦截——tar 等包的符号在 tmp/.config-package.in 里
+          # 带前缀/被 defconfig 压成 n，检查会误判为"包不存在"而跳过写回，
+          # 导致 opkg 仓库缺 tar，报 "cannot find dependency tar for luci-app-store"。
           force_on() {
             local k="CONFIG_PACKAGE_$1"
             grep -qE "^${k}=y$" .config && return 0
             sed -i "s|^# ${k} is not set$|${k}=y|" .config
-            grep -qE "^${k}=y$" .config && return 0
-            if grep -qE "^[[:space:]]*config PACKAGE_${1}$" tmp/.config-package.in; then
-              echo "${k}=y" >> .config
-            else
-              echo "::warning::包索引里没有 PACKAGE_${1}，跳过（上游可能改名或未启用）"
-            fi
+            grep -qE "^${k}=y$" .config || echo "${k}=y" >> .config
           }
           for p in luci-app-store luci-lib-taskd luci-lib-xterm luci-lua-runtime taskd \
-                   curl tar libacl libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
+                   curl tar libacl bzip2 xz libzstd libattr liblzma \
+                   libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
                    luci-theme-vantage luci-i18n-base-zh-cn; do
             force_on "$p"
           done
