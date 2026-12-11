@@ -142,7 +142,7 @@ jobs:
             grep -qE "^${k}=y$" .config || echo "${k}=y" >> .config
           }
           for p in luci-app-store luci-lib-taskd luci-lib-xterm luci-lua-runtime taskd \
-                   curl tar libacl bzip2 xz libzstd libattr liblzma \
+                   curl tar libacl libattr liblzma \
                    libuci-lua mount-utils procd script-utils coreutils coreutils-stty \
                    luci-theme-vantage luci-i18n-base-zh-cn; do
             force_on "$p"
