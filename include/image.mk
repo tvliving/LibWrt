@@ -341,7 +341,7 @@ define Image/mkfs/targz
 endef
 
 define Image/Manifest
-	$(if $(CONFIG_USE_APK), \
+	$(if $(filter y,$(CONFIG_USE_APK)), \
 		$(call apk,$(TARGET_DIR_ORIG)) list --quiet --manifest --no-network \
 			--repositories-file /dev/null | sort | sed 's/ / - /'  > \
 			$(BIN_DIR)/$(IMG_PREFIX)$(if $(PROFILE_SANITIZED),-$(PROFILE_SANITIZED)).manifest, \
@@ -406,7 +406,7 @@ apk_target = \
 
 
 target-dir-%: FORCE
-ifneq ($(CONFIG_USE_APK),)
+ifeq ($(CONFIG_USE_APK),y)
 	rm -rf $(mkfs_cur_target_dir)
 	$(CP) $(TARGET_DIR_ORIG) $(mkfs_cur_target_dir)
 	$(if $(mkfs_packages_remove), \

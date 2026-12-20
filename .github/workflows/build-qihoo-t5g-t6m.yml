@@ -1,7 +1,9 @@
 name: Qihoo T5G/T6M (argon) · LibWrt-25.12
 
 # Qihoo T5G / T6M（MT7621, 128MB NAND）· 由 immortalwrt PR#2436 移植到 25.12
-# 仅 argon 主题（不装 iStore / 中文包 / wifi-boost 等其它定制）
+# 六项统一定制：Quickstart 首页 / 全量简体中文 / argon+argon-config /
+#               >=128M iStore 包链 / 全局 ipk / ccache 8G 按 cache_key 隔离 /
+#               Release 命名 Glowrt-25.12-<device>-YYYYMMDD
 # 定时：每月 1、16 号各构建一次（半个月）
 on:
   schedule:
@@ -12,6 +14,10 @@ on:
         description: '编译完成后发布 Release'
         type: boolean
         default: true
+      cache_key:
+        description: 'ccache 隔离键（多机型并行填不同值）'
+        type: string
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -21,7 +27,13 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   SRC: .
-  TAG_PREFIX: qihoo-t5g-t6m-25.12
+  TAG_PREFIX: Glowrt-25.12-qihoo-t5g-t6m
+  CACHE_KEY: ${{ inputs.cache_key || 'qihoo-t5g-t6m' }}
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 8G
+  CCACHE_COMPRESS: "true"
+  CCACHE_NOHASHDIR: "true"
+  CCACHE_COMPILERCHECK: content
 
 jobs:
   build:
@@ -77,7 +89,7 @@ jobs:
             echo ">>> deps retry $i"; sleep 30
           done
 
-      - name: 更新并安装 feeds（含 argon 主题）
+      - name: 更新并安装 feeds
         run: |
           cd "$SRC"
           for i in 1 2 3; do
@@ -85,20 +97,16 @@ jobs:
             echo ">>> feeds retry $i"; rm -rf feeds; sleep 15
             [ "$i" = 3 ] && exit 1
           done
-          # 兜底：若 feeds 里没有 argon，从 immortalwrt/luci 注入本地 argon feed
-          if [ ! -d feeds/luci/themes/luci-theme-argon ] && [ ! -d package/feeds/luci/luci-theme-argon ]; then
-            echo '>>> feeds 无 argon，注入本地 argon feed'
-            ARGON_LOCAL="$GITHUB_WORKSPACE/argon-feed"
-            rm -rf "$ARGON_LOCAL" /tmp/imm-argon; mkdir -p "$ARGON_LOCAL"
-            git clone -q --depth 1 -b openwrt-25.12 https://github.com/immortalwrt/luci.git /tmp/imm-argon || exit 1
-            cp -a /tmp/imm-argon/themes/luci-theme-argon "$ARGON_LOCAL/"
-            sed -i 's|^include ../../luci.mk$|include $(TOPDIR)/feeds/luci/luci.mk|' \
-              "$ARGON_LOCAL/luci-theme-argon/Makefile"
-            echo "src-link argon $ARGON_LOCAL" >> feeds.conf.default
-            ./scripts/feeds update -a && ./scripts/feeds install -a
-          fi
-          [ -d feeds/luci/themes/luci-theme-argon ] || [ -d package/feeds/luci/luci-theme-argon ] \
-            || { echo '::error::argon 主题不可用'; exit 1; }
+
+      - name: 恢复 ccache（8G，按 cache_key 隔离）
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-LibWrt-qihoo-t5g-t6m-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-LibWrt-qihoo-t5g-t6m-${{ env.CACHE_KEY }}-
+            ccache-LibWrt-qihoo-t5g-t6m-
+          save-always: true
 
       - name: 注入 Qihoo T5G / T6M 机型支持（PR#2436 移植）
         run: |
@@ -126,12 +134,12 @@ jobs:
           grep -q 'define Device/qihoo_t5g' target/linux/ramips/image/mt7621.mk \
             || { echo '::error::机型注入失败'; exit 1; }
 
-      - name: 生成 .config（仅 T5G/T6M + argon）
+      - name: 应用通用界面配置 + 生成 .config（Quickstart/中文/argon/IPK）
         run: |
           cd "$SRC"
           set -euo pipefail
-          : > .config
-          cat >> .config <<'CFG'
+          [ -f devices/common/ui.sh ] || { echo "::error::devices/common/ui.sh 缺失"; exit 1; }
+          cat > .config <<'CFG'
           CONFIG_TARGET_ramips=y
           CONFIG_TARGET_ramips_mt7621=y
           CONFIG_TARGET_MULTI_PROFILE=y
@@ -139,12 +147,9 @@ jobs:
           CONFIG_DEVEL=y
           # CONFIG_SIGNED_PACKAGES is not set
           # CONFIG_SIGNATURE_CHECK is not set
-          CONFIG_PACKAGE_luci=y
-          CONFIG_PACKAGE_luci-theme-argon=y
-          CONFIG_PACKAGE_libmbedtls=y
-          CONFIG_PACKAGE_libustream-mbedtls=y
           CFG
           sed -i 's/^          //' .config
+          bash devices/common/ui.sh apply . .config
           make defconfig
           # 只保留两台机型，其余全部关闭
           for d in $(grep -oE '^config TARGET_DEVICE_ramips_mt7621_DEVICE_[^ ]+' \
@@ -157,22 +162,25 @@ jobs:
             sed -i "s|^# ${k} is not set$|${k}=y|" .config
             grep -q "^${k}=y$" .config || echo "${k}=y" >> .config
           done
-          # argon 兜底（defconfig 之后写回，不再 defconfig）
-          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config \
-            || echo 'CONFIG_PACKAGE_luci-theme-argon=y' >> .config
+          bash devices/common/ui.sh force . .config
           echo '===== 校验 ====='
           for d in qihoo_t5g qihoo_t6m; do
             grep -q "^CONFIG_TARGET_DEVICE_ramips_mt7621_DEVICE_${d}=y$" .config \
               || { echo "::error::机型 ${d} 未选中"; exit 1; }
           done
-          grep -q '^CONFIG_TARGET_ramips_mt7621=y$' .config || { echo '::error::subtarget 未选中'; exit 1; }
-          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo '::error::argon 未选中'; exit 1; }
+          grep -q '^CONFIG_TARGET_ramips_mt7621=y$' .config || { echo "::error::subtarget 未选中"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo "::error::argon 未选中"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-app-quickstart=y$' .config || { echo "::error::quickstart 未选中"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y$' .config || { echo "::error::中文包未选中"; exit 1; }
+          grep -qE '^# CONFIG_USE_APK is not set$' .config || { echo "::error::USE_APK 未关闭"; exit 1; }
+          bash devices/common/ui.sh verify . .config
           n=$(grep -cE '^CONFIG_TARGET_DEVICE_ramips_mt7621_DEVICE_.*=y$' .config || true)
           echo "启用机型: $n"
 
       - name: 下载源码包并编译
         run: |
           cd "$SRC"
+          mkdir -p "$CCACHE_DIR"
           export CCACHE_DIR CCACHE_MAXSIZE CCACHE_COMPRESS CCACHE_NOHASHDIR
           for i in 1 2 3; do make -j8 download < /dev/null && break; sleep 10; done
           set -o pipefail
@@ -200,6 +208,7 @@ jobs:
           ls -lh "$OUT"
           [ "$n" -ge 2 ] || { echo "::error::应产出 2 个 sysupgrade.bin，实际 $n"; exit 1; }
           (cd "$OUT" && sha256sum ./* > sha256sums.txt)
+          bash devices/common/ui.sh verify . .config "$B"
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -223,15 +232,18 @@ jobs:
 
           - 机型支持移植自 immortalwrt PR#2436，适配 25.12（内核 6.6）
             （去 NMBM、修正 T5G ubi 分区越界）
-          - 主题：argon（仅此一项，未集成 iStore / 中文包 / wifi-boost）
+          - 首页：Quickstart（首启直达 + 网络向导 + iStore 入口）
+          - 界面：argon + argon-config + 软件中心 + 全量简体中文
+          - 包格式：ipk（CONFIG_USE_APK 仅认 =y，=n/注释行走 opkg）
+          - 缓存：ccache 8G（cache_key=${CACHE_KEY}）
           - 产物：仅 sysupgrade.bin（NAND 机型，沿用现有 U-Boot/Breed 升级）
           - 定时：每月 1、16 号各构建一次
           - 警告：机型分区/无线为社区 PR 适配，刷机前请备份原厂 firmware 分区
           EOF
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Qihoo T5G/T6M (argon) ${DATE}" --notes-file notes.md || true
+            gh release create "$TAG" --title "Glowrt 25.12 Qihoo T5G/T6M ${DATE}" --notes-file notes.md || true
           else
-            gh release edit "$TAG" --title "Qihoo T5G/T6M (argon) ${DATE}" --notes-file notes.md || true
+            gh release edit "$TAG" --title "Glowrt 25.12 Qihoo T5G/T6M ${DATE}" --notes-file notes.md || true
           fi
           for i in 1 2 3 4 5; do
             gh release upload "$TAG" out/* --clobber && { echo '>>> release ok'; exit 0; }

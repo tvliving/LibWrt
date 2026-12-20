@@ -71,6 +71,7 @@ menu "Global build settings"
 	config USE_APK
 		imply PACKAGE_apk-openssl
 		bool "Use APK instead of OPKG to build distribution"
+		# LibWrt 统一 ipk：保持默认 n；make 条件只认 =y，=n/注释行均为 opkg
 		default n
 
 	comment "General build options"

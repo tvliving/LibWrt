@@ -22,8 +22,8 @@ IB_IDIR:=$(patsubst $(TOPDIR)/%,$(PKG_BUILD_DIR)/%,$(STAGING_DIR_IMAGE))
 BUNDLER_PATH := $(subst $(space),:,$(filter-out $(TOPDIR)/%,$(subst :,$(space),$(PATH))))
 BUNDLER_COMMAND := PATH=$(BUNDLER_PATH) $(XARGS) $(SCRIPT_DIR)/bundle-libraries.sh $(PKG_BUILD_DIR)/staging_dir/host
 
-PACKAGE_SUFFIX:=$(if $(CONFIG_USE_APK),apk,ipk)
-PACKAGE_VERSION_SEPARATOR:=$(if $(CONFIG_USE_APK),-,_)
+PACKAGE_SUFFIX:=$(if $(filter y,$(CONFIG_USE_APK)),apk,ipk)
+PACKAGE_VERSION_SEPARATOR:=$(if $(filter y,$(CONFIG_USE_APK)),-,_)
 
 all: compile
 
@@ -44,7 +44,7 @@ $(BIN_DIR)/$(IB_NAME).tar.zst: clean
 
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/packages
 
-ifneq ($(CONFIG_USE_APK),)
+ifeq ($(CONFIG_USE_APK),y)
   ifeq ($(CONFIG_IB_STANDALONE),)
 	$(call FeedSourcesAppendAPK,$(PKG_BUILD_DIR)/repositories)
 	$(VERSION_SED_SCRIPT) $(PKG_BUILD_DIR)/repositories
