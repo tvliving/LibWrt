@@ -133,6 +133,14 @@ jobs:
                    script-utils coreutils coreutils-stty curl; do
             force_on "$p"
           done
+          # ALL_PROFILES 全机型构建会把互斥的 ath10k-ct 两个变体同时拉进镜像：
+          # kmod-ath10k-ct(regular) 与 kmod-ath10k-ct-smallbuffers 都提供
+          # ath10k_core.ko / ath10k_pci.ko，opkg 安装时报 check_data_file_clashes。
+          # qualcommax 均为大内存机型，统一保留 regular，关闭 smallbuffers。
+          if grep -q "^CONFIG_PACKAGE_kmod-ath10k-ct=y$" .config; then
+            sed -i "s/^CONFIG_PACKAGE_kmod-ath10k-ct-smallbuffers=y$/# CONFIG_PACKAGE_kmod-ath10k-ct-smallbuffers is not set/" .config
+          fi
+          echo "ath10k-ct regular=$(grep -cF CONFIG_PACKAGE_kmod-ath10k-ct=y .config) smallbuffers=$(grep -cF CONFIG_PACKAGE_kmod-ath10k-ct-smallbuffers=y .config)"
           echo "===== 校验 ====="
           for sym in CONFIG_TARGET_qualcommax_${SUBTARGET} \
                      CONFIG_PACKAGE_luci-theme-argon \
